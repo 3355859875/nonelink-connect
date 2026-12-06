@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type ApplyResult, type ModelInfo, type Status } from "./api";
+import AccountPanel from "./AccountPanel";
 import UpdateBanner from "./UpdateBanner";
 import logo from "./assets/logo-mark.png";
 import "./App.css";
@@ -279,6 +280,7 @@ export default function App() {
 
       {result && <ResultPanel result={result} />}
 
+      <AccountPanel />
       <UpdateBanner />
       <footer className="foot">
         <span>{status?.baseUrl ?? ""}</span>

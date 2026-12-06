@@ -2,6 +2,7 @@ mod claude;
 mod codex;
 mod fsutil;
 mod models;
+mod newapi_account;
 mod nonelink;
 
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,16 @@ fn restore(target: String) -> Result<String, String> {
     }
 }
 
+#[tauri::command]
+async fn get_account(token: String, user_id: String) -> Result<newapi_account::AccountInfo, String> {
+    newapi_account::fetch_account(&nonelink::base_url(), &token, &user_id).await
+}
+
+#[tauri::command]
+async fn verify_account_token(token: String, user_id: String) -> Result<String, String> {
+    newapi_account::verify_token(&nonelink::base_url(), &token, &user_id).await
+}
+
 fn err(error: anyhow::Error) -> String {
     format!("{error:#}")
 }
@@ -125,7 +136,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![get_status, fetch_models, apply, refresh, restore])
+        .invoke_handler(tauri::generate_handler![get_status, fetch_models, apply, refresh, restore, get_account, verify_account_token])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -1,6 +1,6 @@
 [package]
 name = "nonelink-client"
-version = "0.1.0"
+version = "0.2.0"
 description = "NoneLink 一键接入 Codex 与 Claude Code"
 authors = ["NoneLink"]
 edition = "2024"
@@ -30,9 +30,6 @@ chrono = "0.4.45"
 anyhow = "1.0.105"
 tokio = { version = "1.54.1", features = ["process", "time", "macros", "rt"] }
 reqwest = { version = "0.13.5", features = ["json"] }
-tauri-plugin-updater = "2.14.1"
-tauri-plugin-process = "2.4.0"
-
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
