@@ -41,7 +41,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU2Q0QxNTZEMkMwNUY0QjAKUldTdzlBVXNiUlhOVnF4djhSTTZPZngvMTVRVXEwL2xHTHYyVHRlNWdGQ0paWDJPUlA4NFFESkgK",
       "endpoints": [
-        "https://github.com/3355859875/nonelink-client/releases/latest/download/latest.json"
+        "https://github.com/3355859875/nonelink-connect/releases/latest/download/latest.json"
       ]
     }
   }
