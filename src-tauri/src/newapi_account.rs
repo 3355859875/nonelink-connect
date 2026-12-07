@@ -1,14 +1,12 @@
 //! 查询用户账户：余额、订阅状态、订阅剩余配额与重置时间。
 //!
 //! 用到三个接口（均需 `Authorization: Bearer <token>` + `New-Api-User: <uid>`）：
-//! - `GET /api/user/self`：钱包余额（`quota` 点数，500000 点 = 1 USD）
+//! - `GET /api/user/self`：钱包余额（`quota` 点数，按站点显示方式换算，见 `billing::Currency`）
 //! - `GET /api/subscription/self`：当前订阅列表（配额、起止时间、下次重置时间）
 //! - `GET /api/subscription/plans`：套餐元数据（名称、周期），用 `plan_id` 对应
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
-
-const QUOTA_PER_USD: f64 = 500_000.0;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +14,7 @@ pub struct AccountInfo {
     pub display_name: String,
     pub wallet_quota: f64,
     pub wallet_used: f64,
-    /// 换算后的余额，格式如「¥9940.20」或「$9940.20」
+    /// 换算后的余额，按站点显示方式，如「¥9940.20」
     pub wallet_display: String,
     pub subscriptions: Vec<SubscriptionInfo>,
     /// 有活跃订阅时为 false，意味着消耗的是钱包余额
@@ -89,6 +87,7 @@ pub async fn fetch_account(
     if token.is_empty() { return Err("令牌不能为空".into()); }
     if user_id.is_empty() { return Err("用户 ID 不能为空".into()); }
     let (client, root) = build_client(base_url)?;
+    let currency = crate::billing::site_currency(&client, &root).await;
 
     // 1. 钱包余额
     let user_json = get_json(&client, &format!("{root}/api/user/self"), token, user_id).await?;
@@ -128,15 +127,14 @@ pub async fn fetch_account(
         })
         .unwrap_or_default();
 
-    // 换算显示（NoneLink 是美元，quota_per_unit = 500000）
-    let fmt_usd = |q: f64| format!("${:.2}", q / QUOTA_PER_USD);
+    let fmt_usd = |q: f64| currency.format(q);
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
 
-    let subscriptions = raw_subs.iter().filter_map(|item| {
+    let mut subscriptions: Vec<SubscriptionInfo> = raw_subs.iter().filter_map(|item| {
         let s = item.get("subscription")?;
         let plan_id = s.get("plan_id")?.as_i64().unwrap_or(0);
         let plan_name = plans.get(&plan_id).cloned().unwrap_or_else(|| format!("套餐 {plan_id}"));
@@ -176,6 +174,8 @@ pub async fn fetch_account(
             reset_period_display,
         })
     }).collect();
+    // 生效中的排前面，其余按到期时间从近到远
+    subscriptions.sort_by_key(|s| (s.status != "active", -s.end_time));
 
     Ok(AccountInfo {
         display_name,
@@ -185,27 +185,4 @@ pub async fn fetch_account(
         subscriptions,
         wallet_first,
     })
-}
-
-/// 验证令牌是否有效（只拉 /api/user/self），比 fetch_account 快。
-pub async fn verify_token(base_url: &str, token: &str, user_id: &str) -> Result<String, String> {
-    let (client, root) = build_client(base_url)?;
-    let json = get_json(&client, &format!("{root}/api/user/self"), token.trim(), user_id.trim()).await?;
-    json.get("data")
-        .and_then(|d| d.get("display_name"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "返回数据格式错误".into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fmt_quota() {
-        let q = 4_970_100_000f64;
-        let s = format!("${:.2}", q / QUOTA_PER_USD);
-        assert_eq!(s, "$9940.20");
-    }
 }

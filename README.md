@@ -6,7 +6,9 @@
 
 ## 当前进度
 
-- **v0.1.0 可用**：macOS（Apple 芯片）的包已打出并在本机测过；Windows 代码按跨平台写了，**还没有编译和实测**。
+- **v0.3.0**（20261207）：新增「额度」面板（用 Key 查额度和到期时间，并和订阅查询并存），已接入时「接入设置」默认收起，整体版面重排。
+- 发布走 GitHub Actions（私有仓库 `3355859875/nonelink-client`，推 `v*` 标签自动构建 macOS Apple 芯片 / Intel、Windows 三个包并发 Release，带自动更新文件）。
+- v0.1.0 起 macOS（Apple 芯片）包在本机测过；Windows 包由 Actions 构建，**还没有实机测过**。
 - 全部用本地模拟服务测试，**还没用真实 NoneLink Key 跑过**。
 - 名称「NoneLink」、应用标识 `top.nonelink.client` 都是暂定。
 - 没有代码签名：macOS 首次打开会提示「无法验证开发者」，Windows 会弹 SmartScreen。
@@ -17,6 +19,16 @@
 2. 勾选要接入的工具，选 Codex 的默认模型，点「写入配置」。写入前自动备份。
 3. 每次打开程序，已接入的工具会用配置里现有的 Key 重新拉模型列表并更新。
 4. 「恢复原配置」：撤掉 NoneLink 写入的内容，恢复接入前的原值，用户自己的其他配置不动。
+5. **额度面板**（v0.3.0）：有 Key（刚验证的，或已接入工具配置里的）就自动查询。大字只显示一个最该看的数，优先级：
+   1. Key 已过期 / 额度用完 → 红色提示；
+   2. Key 有限额 → Key 剩余额度（进度条、到期日）；
+   3. Key 不限额（最常见）→ 生效中的订阅额度（本周期剩余、重置时间、到期日）；
+   4. 没有订阅 → 账户余额；都查不到时提示怎么开启。
+   下面一行列 Key 名称、额度、到期时间、模型限制、余额。已到期的订阅默认收起。
+   - 用 Key 能查到的：`GET /api/usage/token/`（名称、额度、是否无限、到期时间；令牌开了「允许查询用户额度」时还有账户余额）。没有余额字段时，无限额 Key 再试 `/v1/dashboard/billing/subscription` + `/usage` 推算余额（站点关了「令牌统计」才有效）。
+   - **订阅用 Key 查不到**（new-api 的 `/api/subscription/self` 只认登录态或访问令牌），所以订阅查询仍要填访问令牌（`nap_…`）+ 用户 ID；v0.3.0 起会记住，存在本机 `<系统配置目录>/top.nonelink.client/account.json`（权限 0600），可随时移除。
+   - 金额按站点设置显示（`/api/status` 的 `quota_display_type`，nonelink.top 现在是人民币 ¥、汇率 1）。
+6. 已接入任一工具时，01–03 步收进「接入设置」折叠条（显示 Key 尾号、默认模型），点「更换 Key / 模型」展开；写入成功后自动收起。
 
 ## 写了哪些东西（实测 codex-cli 0.174.0、Claude Code 2.1.332）
 
@@ -43,8 +55,9 @@
 ```bash
 bun install
 bun run tauri dev            # 开发模式
-bun run tauri build          # 打包：src-tauri/target/release/bundle/{macos,dmg}/
-cd src-tauri && cargo test   # 15 个单元测试（另有 1 个端到端测试默认跳过）
+bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'   # 本机打包（本机没有更新签名私钥，关掉更新包）：src-tauri/target/release/bundle/{macos,dmg}/
+# 正式发布：改三处版本号（package.json、Cargo.toml、tauri.conf.json）→ 提交 → git tag vX.Y.Z → git push origin main vX.Y.Z
+cd src-tauri && cargo test   # 21 个单元测试（另有 3 个联网 / 模拟服务测试默认跳过）
 ```
 
 **测试时不要动自己真实的配置**：用环境变量把配置目录和平台地址都指到别处。
@@ -67,8 +80,14 @@ CODEX_HOME=/tmp/x/codex CLAUDE_CONFIG_DIR=/tmp/x/claude NONELINK_BASE_URL=http:/
 | `src-tauri/src/codex.rs` | Codex 配置的写入、恢复、状态读取，生成模型目录，查找本机 codex |
 | `src-tauri/src/claude.rs` | Claude Code `settings.json` 的写入、恢复、状态读取 |
 | `src-tauri/src/fsutil.rs` | 原子写入、备份（保留 30 份）、Key 打码 |
-| `src-tauri/src/lib.rs` | 前端可调用的命令：`get_status` / `fetch_models` / `apply` / `refresh` / `restore` |
+| `src-tauri/src/billing.rs` | 用 Key 查额度（`/api/usage/token/`、账单接口兜底）、站点金额显示方式 |
+| `src-tauri/src/newapi_account.rs` | 用访问令牌查钱包和订阅 |
+| `src-tauri/src/account_store.rs` | 记住访问令牌和用户 ID（本机） |
+| `src-tauri/src/lib.rs` | 前端可调用的命令：`get_status` / `fetch_models` / `apply` / `refresh` / `restore` / `key_usage` / `get_account` / `saved_account` / `forget_account` |
 | `src/App.tsx`、`src/App.css` | 界面，纸感品牌风格，跟随系统深浅色 |
+| `src/QuotaPanel.tsx` | 额度面板（主数字优先级、订阅卡片、访问令牌表单） |
+| `src/UpdateBanner.tsx` | 自动更新提示 |
+| `.github/workflows/release.yml` | 推标签自动构建发布；另复制一份 `update.json` 给 v0.2.0 及以前的客户端 |
 | `brand/app-icon.png` | 图标源文件（用 NoneLink 标志生成），`bun run tauri icon brand/app-icon.png` 重新生成各尺寸图标 |
 
 ## 验证记录（20261206）
@@ -81,13 +100,23 @@ CODEX_HOME=/tmp/x/codex CLAUDE_CONFIG_DIR=/tmp/x/claude NONELINK_BASE_URL=http:/
   - 打包后的 App 启动时会自动拉模型、重写模型目录。
 - 界面：在无头 Chrome 里加载打包的前端，后端调用用模拟数据代替，走完「Key 无效 → 验证 → 写入 → 恢复」，亮色、深色都截了图；560 px 窄窗口没有横向滚动。
 
+## 验证记录（20261207，v0.3.0）
+
+- 单元测试 21 个通过（新增：站点货币解析 4 种、Key 额度解析〔无限额 / 有限额带到期和模型限制 / 已过期且用完〕、账单金额换算、访问令牌保存读取清除）。
+- 连真实 nonelink.top：`/api/status` 解析为人民币 ¥、汇率 1；无效 Key 查额度返回「Key 无效或已被删除」。**没用真实有效 Key 查过**。
+- 本地模拟服务：无限额 Key 没有 `user_quota` 时用账单接口推算出余额 ¥12.50（与模拟数据一致）。
+- 界面：无头 Chrome 加载打包前端 + 模拟后端，截了订阅 / 余额 / 有限额 / 已过期 / 都查不到 / 未接入 / 设置展开 / 深色 / 560 px 窄窗口 9 种情况。
+- 本机打出 `NoneLink_0.3.0_aarch64.dmg`，App 能正常启动。
+
 ## 待验证 / 待定
+
+- [ ] 用真实 Key 查额度：`/api/usage/token/` 的返回、令牌「允许查询用户额度」开关在 nonelink.top 后台叫什么、开了以后余额是否显示；用真实访问令牌看订阅卡片。
+- [ ] 自动更新：v0.3.0 起配置了 `createUpdaterArtifacts`，看 Release 里有没有 `latest.json` 和 `.sig`；v0.2.0 客户端能否通过 `update.json` 收到 v0.3.0。
 
 - [ ] 用真实 Key 测：`nonelink.top/v1/models` 返回的列表，GPT 模型走 `/v1/responses` 能否正常对话，Claude 模型走 `/v1/messages` 能否正常对话。
 - [ ] **Codex 桌面 App**（本机没装）：是否读取 `model_catalog_json`；写入 `auth.json` 后是否不再要求登录；Codex 内置的 codex 程序在 App 包里的位置（目前猜的是 `Contents/Resources/codex`，找不到就用快照，不影响使用）。
-- [ ] Windows：编译、安装、实测。要么在 Windows 机器上 `bun run tauri build`，要么用 GitHub Actions（需要建仓库，等你确认）。
+- [ ] Windows：Actions 已能构建出 exe / msi（v0.2.0 起），还没在 Windows 实机安装测试。
 - [ ] 代码签名和公证：Apple Developer（每年 $99）；Windows 代码签名证书。
 - [ ] 模型归类规则：现在只有 `gpt-*`、`codex-*`、`o<数字>` 进 Codex，`claude*` 进 Claude Code，DeepSeek、MiniMax 等不写入。要不要放进 Codex 待定。
 - [ ] Claude Code 的 `/model` 会列出这把 Key 下的**全部**模型（包括 GPT）。要不要用 `availableModels` 只留 Claude 系列待定。
-- [ ] 是否显示余额（NewAPI 有 `/api/usage/token/`）、是否做自动更新。
 - [ ] 正式名称、应用标识，以及 git 仓库方案。

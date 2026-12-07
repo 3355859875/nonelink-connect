@@ -1,3 +1,5 @@
+mod account_store;
+mod billing;
 mod claude;
 mod codex;
 mod fsutil;
@@ -116,14 +118,49 @@ fn restore(target: String) -> Result<String, String> {
     }
 }
 
+/// 用 Key 查询额度与到期时间。`key` 为空时用已接入工具配置里的 Key（先 Codex 后 Claude Code）。
 #[tauri::command]
-async fn get_account(token: String, user_id: String) -> Result<newapi_account::AccountInfo, String> {
-    newapi_account::fetch_account(&nonelink::base_url(), &token, &user_id).await
+async fn key_usage(key: Option<String>) -> Result<billing::KeyUsage, String> {
+    let key = match key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(k) => k,
+        None => configured_key().ok_or("还没有 Key：先在「接入设置」里填一把")?,
+    };
+    billing::fetch_key_usage(&nonelink::base_url(), &key).await
+}
+
+fn configured_key() -> Option<String> {
+    codex::codex_home()
+        .ok()
+        .and_then(|home| codex::read_key(&home))
+        .or_else(|| claude::claude_dir().ok().and_then(|dir| claude::read_key(&dir)))
+}
+
+/// 查询订阅与钱包。令牌和用户 ID 都给了就用给的，成功后记住；都没给就用记住的。
+#[tauri::command]
+async fn get_account(token: Option<String>, user_id: Option<String>) -> Result<newapi_account::AccountInfo, String> {
+    let given = match (token.filter(|t| !t.trim().is_empty()), user_id.filter(|u| !u.trim().is_empty())) {
+        (Some(token), Some(user_id)) => Some(account_store::AccountCreds {
+            token: token.trim().to_string(),
+            user_id: user_id.trim().to_string(),
+        }),
+        _ => None,
+    };
+    let creds = given.clone().or_else(account_store::load).ok_or("还没有填写访问令牌和用户 ID")?;
+    let info = newapi_account::fetch_account(&nonelink::base_url(), &creds.token, &creds.user_id).await?;
+    if let Some(creds) = given {
+        account_store::save(&creds).map_err(err)?;
+    }
+    Ok(info)
 }
 
 #[tauri::command]
-async fn verify_account_token(token: String, user_id: String) -> Result<String, String> {
-    newapi_account::verify_token(&nonelink::base_url(), &token, &user_id).await
+fn saved_account() -> Option<account_store::SavedCreds> {
+    account_store::saved()
+}
+
+#[tauri::command]
+fn forget_account() -> Result<(), String> {
+    account_store::clear().map_err(err)
 }
 
 fn err(error: anyhow::Error) -> String {
@@ -136,7 +173,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![get_status, fetch_models, apply, refresh, restore, get_account, verify_account_token])
+        .invoke_handler(tauri::generate_handler![get_status, fetch_models, apply, refresh, restore, key_usage, get_account, saved_account, forget_account])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

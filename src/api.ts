@@ -55,6 +55,60 @@ export interface ApplyResult {
   claudeError: string | null;
 }
 
+export interface Wallet {
+  quota: number;
+  display: string;
+  /** token：Key 开了「允许查询用户额度」；billing：OpenAI 兼容账单接口推算 */
+  source: "token" | "billing";
+}
+
+export interface KeyUsage {
+  name: string;
+  keyHint: string;
+  unlimited: boolean;
+  grantedDisplay: string;
+  usedDisplay: string;
+  availableDisplay: string;
+  usedPercent: number;
+  /** 0 表示永不过期 */
+  expiresAt: number;
+  expired: boolean;
+  exhausted: boolean;
+  daysLeft: number | null;
+  modelLimits: string[];
+  wallet: Wallet | null;
+}
+
+export interface SubscriptionInfo {
+  planName: string;
+  status: string;
+  amountTotal: number;
+  amountUsed: number;
+  amountRemaining: number;
+  amountDisplay: string;
+  startTime: number;
+  endTime: number;
+  daysRemaining: number;
+  lastResetTime: number;
+  nextResetTime: number;
+  hoursToReset: number;
+  resetPeriodDisplay: string;
+}
+
+export interface AccountInfo {
+  displayName: string;
+  walletQuota: number;
+  walletUsed: number;
+  walletDisplay: string;
+  subscriptions: SubscriptionInfo[];
+  walletFirst: boolean;
+}
+
+export interface SavedCreds {
+  userId: string;
+  tokenHint: string;
+}
+
 export const api = {
   status: () => invoke<Status>("get_status"),
   fetchModels: (key: string) => invoke<ModelInfo[]>("fetch_models", { key }),
@@ -62,6 +116,12 @@ export const api = {
     invoke<ApplyResult>("apply", { request }),
   refresh: () => invoke<ApplyResult>("refresh"),
   restore: (target: "codex" | "claude") => invoke<string>("restore", { target }),
+  /** key 为空时用已接入工具配置里的 Key */
+  keyUsage: (key: string | null) => invoke<KeyUsage>("key_usage", { key }),
+  /** 两个都给就用给的（成功后记住），都不给就用记住的 */
+  account: (token: string | null, userId: string | null) => invoke<AccountInfo>("get_account", { token, userId }),
+  savedAccount: () => invoke<SavedCreds | null>("saved_account"),
+  forgetAccount: () => invoke<void>("forget_account"),
 };
 
 export function errorText(error: unknown): string {

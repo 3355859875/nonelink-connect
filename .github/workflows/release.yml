@@ -13,17 +13,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macos-13（Intel）运行器已下线、会一直排队，Intel 包改在 Apple 芯片运行器上交叉编译
           - platform: macos-latest
+            target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
-          - platform: macos-13
+          - platform: macos-latest
+            target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
           - platform: windows-latest
+            target: ""
             args: ""
 
     runs-on: ${{ matrix.platform }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -31,7 +35,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || (matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || '') }}
+          targets: ${{ matrix.target }}
 
       - name: Install frontend dependencies
         run: bun install
@@ -49,12 +53,24 @@ jobs:
             自动构建发布。
           releaseDraft: false
           prerelease: false
+          includeUpdaterJson: true
           args: ${{ matrix.args }}
 
-      - name: Upload update.json
-        if: matrix.platform == 'macos-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: update-json
-          path: src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.json
-          if-no-files-found: ignore
+  # v0.2.0 及以前的客户端检查的是 update.json，复制一份 latest.json 给它们用
+  updater-compat:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Copy latest.json to update.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json; then
+            cp latest.json update.json
+            gh release upload "$TAG" update.json -R "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "::warning::release 里没有 latest.json，跳过"
+          fi
