@@ -6,7 +6,22 @@ on:
       - "v*"
 
 jobs:
+  # 先建好 Release，否则几个构建任务同时完成时会各自新建一个，同一标签下出现多个 Release
+  create-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "NoneLink $TAG" --notes "自动构建发布。" --verify-tag
+
   build:
+    needs: create-release
     permissions:
       contents: write
     strategy:
@@ -53,24 +68,47 @@ jobs:
             自动构建发布。
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
+          # latest.json 由最后的 updater-json 任务统一生成，避免多个任务同时合并互相覆盖
+          includeUpdaterJson: false
           args: ${{ matrix.args }}
 
-  # v0.2.0 及以前的客户端检查的是 update.json，复制一份 latest.json 给它们用
-  updater-compat:
+  # 汇总所有平台的签名生成 latest.json；再复制一份 update.json 给 v0.2.0 及以前的客户端
+  updater-json:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Copy latest.json to update.json
+      - name: Build latest.json from uploaded signatures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json; then
-            cp latest.json update.json
-            gh release upload "$TAG" update.json -R "$GITHUB_REPOSITORY" --clobber
-          else
-            echo "::warning::release 里没有 latest.json，跳过"
-          fi
+          mkdir sigs && cd sigs
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "*.sig"
+          python3 - <<'PY'
+          import json, os, glob, datetime
+          tag = os.environ["TAG"]; repo = os.environ["GITHUB_REPOSITORY"]
+          base = f"https://github.com/{repo}/releases/download/{tag}/"
+          def entry(sig):
+              return {"signature": open(sig).read().strip(), "url": base + sig[:-4]}
+          platforms = {}
+          for sig in sorted(glob.glob("*.sig")):
+              name = sig[:-4]
+              if name.endswith("aarch64.app.tar.gz"):
+                  platforms["darwin-aarch64"] = platforms["darwin-aarch64-app"] = entry(sig)
+              elif name.endswith("x64.app.tar.gz"):
+                  platforms["darwin-x86_64"] = platforms["darwin-x86_64-app"] = entry(sig)
+              elif name.endswith(".msi"):
+                  platforms["windows-x86_64"] = platforms["windows-x86_64-msi"] = entry(sig)
+              elif name.endswith("-setup.exe"):
+                  platforms["windows-x86_64-nsis"] = entry(sig)
+          manifest = {"version": tag.lstrip("v"), "notes": "自动构建发布。",
+                      "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "platforms": platforms}
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          assert {"darwin-aarch64", "darwin-x86_64", "windows-x86_64"} <= platforms.keys(), "缺平台"
+          for n in ("latest.json", "update.json"):
+              json.dump(manifest, open(n, "w"), indent=2, ensure_ascii=False)
+          PY
+          gh release upload "$TAG" latest.json update.json -R "$GITHUB_REPOSITORY" --clobber

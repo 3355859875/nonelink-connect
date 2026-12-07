@@ -110,7 +110,8 @@ CODEX_HOME=/tmp/x/codex CLAUDE_CONFIG_DIR=/tmp/x/claude NONELINK_BASE_URL=http:/
 ## 待验证 / 待定
 
 - [ ] 用真实 Key 查额度：`/api/usage/token/` 的返回、令牌「允许查询用户额度」开关在 nonelink.top 后台叫什么、开了以后余额是否显示；用真实访问令牌看订阅卡片。
-- [ ] 自动更新：Release 里已有 `latest.json` 和 `.sig`；还没实测客户端（v0.2.0 走 `update.json`、v0.3.0 走 `latest.json`）能否真的下载、安装、重启。
+- [ ] **自动更新现在实际连不上**：仓库是私有的，`releases/latest/download/latest.json` 对外 404（20261207 实测）。Release 里的 `latest.json`、`.sig` 都齐了，缺的是公开地址。待你定：更新文件和安装包放哪（nonelink.top 上的静态目录 / 对象存储 / 单独的公开发布仓库），定了改 `tauri.conf.json` 的 endpoint 并在工作流里加同步。
+- 发布流程（20261207 修）：先建 Release → 三平台构建 → 按 `*.sig` 统一生成 `latest.json` / `update.json`。v0.3.1 发布时两个 macOS 任务各建了一个 Release，已手工合并成一个（12 个文件）。
 
 - [ ] 用真实 Key 测：`nonelink.top/v1/models` 返回的列表，GPT 模型走 `/v1/responses` 能否正常对话，Claude 模型走 `/v1/messages` 能否正常对话。
 - [ ] **Codex 桌面 App**（本机没装）：是否读取 `model_catalog_json`；写入 `auth.json` 后是否不再要求登录；Codex 内置的 codex 程序在 App 包里的位置（目前猜的是 `Contents/Resources/codex`，找不到就用快照，不影响使用）。
