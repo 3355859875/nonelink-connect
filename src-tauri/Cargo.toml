@@ -1,6 +1,6 @@
 [package]
 name = "nonelink-client"
-version = "0.3.0"
+version = "0.3.1"
 description = "NoneLink 一键接入 Codex 与 Claude Code"
 authors = ["NoneLink"]
 edition = "2024"

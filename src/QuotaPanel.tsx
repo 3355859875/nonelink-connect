@@ -2,11 +2,9 @@ import { useEffect, useState } from "react";
 import { api, errorText, type AccountInfo, type KeyUsage, type SavedCreds, type SubscriptionInfo } from "./api";
 
 /**
- * 额度面板。主数字按优先级挑一个：
- * 1. Key 过期 / 额度用完 → 提示
- * 2. Key 有限额 → Key 剩余额度
- * 3. Key 无限额 → 生效中的订阅（需要访问令牌）
- * 4. 没有订阅 → 账户余额
+ * 额度面板，并排两张卡：
+ * - 左「可用额度」（钱）：生效中的订阅 → 账户余额 → Key 自身限额 → 提示怎么查
+ * - 右「Key 有效期」（时间）：倒计时为主，按剩余时间变色；限额是卡底一行小字，兼容不限额
  * 已到期的订阅默认收起。
  */
 export default function QuotaPanel(props: {
@@ -61,7 +59,7 @@ export default function QuotaPanel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.pendingKey, props.reloadSignal]);
 
-  const now = Date.now();
+  const now = useNow(30_000);
   const subs = account?.subscriptions ?? [];
   const activeSubs = subs.filter((s) => isActive(s, now));
   const pastSubs = subs.filter((s) => !isActive(s, now));
@@ -89,48 +87,11 @@ export default function QuotaPanel(props: {
 
       {usageError && !usage && <p className="error" role="alert">{usageError}</p>}
 
-      {usage && <Hero hero={hero} />}
-
       {usage && (
-        <dl className="key-facts">
-          <div>
-            <dt>Key</dt>
-            <dd>
-              <code>{usage.keyHint}</code>
-              {usage.name && <span className="muted"> · {usage.name}</span>}
-            </dd>
-          </div>
-          <div>
-            <dt>额度</dt>
-            <dd>
-              {usage.unlimited ? "不限额" : `共 ${usage.grantedDisplay}`}
-              <span className="muted"> · 已用 {usage.usedDisplay}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>到期</dt>
-            <dd className={usage.expired ? "bad" : ""}>
-              {usage.expiresAt === 0
-                ? "永不过期"
-                : `${fullDate(usage.expiresAt)}${usage.expired ? "（已过期）" : `（还剩 ${usage.daysLeft} 天）`}`}
-            </dd>
-          </div>
-          {usage.modelLimits.length > 0 && (
-            <div>
-              <dt>模型</dt>
-              <dd title={usage.modelLimits.join("\n")}>限 {usage.modelLimits.length} 个模型</dd>
-            </div>
-          )}
-          {wallet && hero.kind !== "wallet" && (
-            <div>
-              <dt>余额</dt>
-              <dd>
-                {wallet.display}
-                <span className="muted"> · {wallet.note}</span>
-              </dd>
-            </div>
-          )}
-        </dl>
+        <div className="quota-grid">
+          <Hero hero={hero} wallet={hero.kind === "sub" ? wallet : null} />
+          <KeyCard usage={usage} now={now} quotaBar={hero.kind !== "key"} />
+        </div>
       )}
 
       {otherActiveSubs.map((sub, i) => (
@@ -169,96 +130,173 @@ export default function QuotaPanel(props: {
 }
 
 type HeroData =
-  | { kind: "bad"; title: string; detail: string }
-  | { kind: "key"; usage: KeyUsage }
   | { kind: "sub"; sub: SubscriptionInfo }
   | { kind: "wallet"; display: string; note: string }
-  | { kind: "unlimited" };
+  | { kind: "key"; usage: KeyUsage }
+  | { kind: "unknown" };
 
 function pickHero(
   usage: KeyUsage | null,
   activeSubs: SubscriptionInfo[],
   wallet: { display: string; note: string } | null,
 ): HeroData {
-  if (usage?.expired) return { kind: "bad", title: "Key 已过期", detail: `${fullDate(usage.expiresAt)} 到期，请到控制台续期或换一把 Key。` };
-  if (usage?.exhausted) return { kind: "bad", title: "Key 额度已用完", detail: `共 ${usage.grantedDisplay}，请到控制台调整这把 Key 的额度。` };
-  if (usage && !usage.unlimited) return { kind: "key", usage };
   if (activeSubs.length > 0) {
     // 多个订阅时先展示最早到期的
     const sub = [...activeSubs].sort((a, b) => (a.endTime || Infinity) - (b.endTime || Infinity))[0];
     return { kind: "sub", sub };
   }
   if (wallet) return { kind: "wallet", ...wallet };
-  return { kind: "unlimited" };
+  if (usage && !usage.unlimited) return { kind: "key", usage };
+  return { kind: "unknown" };
 }
 
-function Hero({ hero }: { hero: HeroData }) {
+function Hero({ hero, wallet }: { hero: HeroData; wallet: { display: string } | null }) {
   switch (hero.kind) {
-    case "bad":
-      return (
-        <div className="hero hero--bad">
-          <p className="hero-label">注意</p>
-          <p className="hero-value">{hero.title}</p>
-          <p className="hero-meta">{hero.detail}</p>
-        </div>
-      );
-    case "key":
-      return (
-        <div className="hero">
-          <p className="hero-label">Key 剩余额度</p>
-          <p className="hero-value">{hero.usage.availableDisplay}</p>
-          <Bar percent={hero.usage.usedPercent} />
-          <p className="hero-meta">
-            已用 {hero.usage.usedDisplay} / 共 {hero.usage.grantedDisplay}
-          </p>
-        </div>
-      );
     case "sub": {
       const s = hero.sub;
       const pct = s.amountTotal > 0 ? (s.amountUsed / s.amountTotal) * 100 : 0;
       const [remaining, total] = s.amountDisplay.split(" / ");
       return (
-        <div className="hero">
-          <p className="hero-label">
-            订阅 · {s.planName} · {s.resetPeriodDisplay}剩余
+        <div className="card hero">
+          <p className="card-label">
+            可用额度 · 订阅 {s.planName}
           </p>
-          <p className="hero-value">
+          <p className="card-value">
             {remaining}
-            {total && <span className="hero-total"> / {total}</span>}
+            {total && <span className="card-total"> / {total}</span>}
           </p>
           <Bar percent={pct} />
-          <p className="hero-meta">
-            {s.nextResetTime > 0 && <span>{shortDate(s.nextResetTime)} 重置（{relHours(s.hoursToReset)}）</span>}
-            {s.endTime > 0 && <span>{fullDate(s.endTime)} 到期（还剩 {s.daysRemaining} 天）</span>}
+          <p className="card-meta">
+            {s.nextResetTime > 0 && <span>{s.resetPeriodDisplay}重置：{shortDate(s.nextResetTime)}（{relHours(s.hoursToReset)}）</span>}
+            {s.endTime > 0 && <span>订阅到期：{fullDate(s.endTime)}（还剩 {s.daysRemaining} 天）</span>}
+            {wallet && <span>账户余额：{wallet.display}</span>}
           </p>
         </div>
       );
     }
     case "wallet":
       return (
-        <div className="hero">
-          <p className="hero-label">账户余额</p>
-          <p className="hero-value">{hero.display}</p>
-          <p className="hero-meta">Key 不限额，按账户余额扣费。</p>
+        <div className="card hero">
+          <p className="card-label">可用额度 · 账户余额</p>
+          <p className="card-value">{hero.display}</p>
+          <p className="card-meta">
+            <span>没有生效中的订阅，按余额扣费。</span>
+          </p>
         </div>
       );
-    case "unlimited":
+    case "key":
       return (
-        <div className="hero hero--quiet">
-          <p className="hero-label">Key 不限额</p>
-          <p className="hero-value">按账户扣费</p>
-          <p className="hero-meta">
-            用 Key 查不到账户余额。可以在控制台给这把 Key 开启「允许查询用户额度」，或在下方填写访问令牌查看订阅与余额。
+        <div className="card hero">
+          <p className="card-label">可用额度 · 这把 Key 的限额</p>
+          <p className="card-value">{hero.usage.availableDisplay}</p>
+          <Bar percent={hero.usage.usedPercent} />
+          <p className="card-meta">
+            <span>
+              已用 {hero.usage.usedDisplay} / 共 {hero.usage.grantedDisplay}
+            </span>
+          </p>
+        </div>
+      );
+    case "unknown":
+      return (
+        <div className="card hero hero--quiet">
+          <p className="card-label">可用额度</p>
+          <p className="card-value card-value--small">按账户扣费</p>
+          <p className="card-meta">
+            <span>用 Key 查不到余额：在控制台给这把 Key 开启「允许查询用户额度」，或在下方填写访问令牌查看订阅与余额。</span>
           </p>
         </div>
       );
   }
 }
 
-function Bar({ percent }: { percent: number }) {
+/** Key 有效期卡：倒计时为主，限额是底部一行。 */
+function KeyCard({ usage, now, quotaBar }: { usage: KeyUsage; now: number; quotaBar: boolean }) {
+  const left = usage.expiresAt > 0 ? usage.expiresAt * 1000 - now : null;
+  const tone = left === null ? "ok" : left <= 0 ? "bad" : left < DAY ? "bad" : left < 7 * DAY ? "soon" : "ok";
+  return (
+    <div className={`card key-card key-card--${tone}`}>
+      <p className="card-label">
+        Key 有效期 · <code>{usage.keyHint}</code>
+        {usage.name && <span> · {usage.name}</span>}
+      </p>
+      {left === null ? (
+        <>
+          <p className="card-value">长期有效</p>
+          <p className="card-meta">
+            <span>未设置到期时间</span>
+          </p>
+        </>
+      ) : left <= 0 ? (
+        <>
+          <p className="card-value">已过期</p>
+          <p className="card-meta">
+            <span>
+              {dateTime(usage.expiresAt)} 到期，已过 {countdown(-left)}；请到控制台续期或换一把 Key
+            </span>
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="card-value">
+            <span className="card-prefix">还剩 </span>
+            {countdown(left)}
+          </p>
+          <p className="card-meta">
+            <span>{dateTime(usage.expiresAt)} 到期</span>
+          </p>
+        </>
+      )}
+      <div className={`key-quota ${usage.exhausted ? "bad" : ""}`}>
+        <span className="muted">额度</span>
+        {usage.unlimited ? (
+          <span>
+            不限额 <span className="muted">· 已用 {usage.usedDisplay}</span>
+          </span>
+        ) : (
+          <span>
+            {usage.exhausted ? "已用完" : `剩 ${usage.availableDisplay}`}
+            <span className="muted"> / 共 {usage.grantedDisplay}</span>
+          </span>
+        )}
+      </div>
+      {!usage.unlimited && quotaBar && <Bar percent={usage.usedPercent} thin />}
+      {usage.modelLimits.length > 0 && (
+        <div className="key-quota" title={usage.modelLimits.join("\n")}>
+          <span className="muted">模型</span>
+          <span>限 {usage.modelLimits.length} 个</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DAY = 86_400_000;
+
+/** 毫秒 → 「5 天 14 小时」「14 小时 32 分」「8 分钟」 */
+function countdown(ms: number) {
+  const mins = Math.floor(ms / 60_000);
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (days > 0) return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`;
+  if (hours > 0) return `${hours} 小时 ${m} 分`;
+  return `${Math.max(1, m)} 分钟`;
+}
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+function Bar({ percent, thin }: { percent: number; thin?: boolean }) {
   const pct = Math.max(0, Math.min(100, percent));
   return (
-    <div className="bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="已用比例">
+    <div className={`bar ${thin ? "bar--thin" : ""}`} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="已用比例">
       <div className={`bar-fill ${pct >= 90 ? "bar-fill--hot" : ""}`} style={{ width: `${pct}%` }} />
     </div>
   );
@@ -408,6 +446,15 @@ function statusText(s: string) {
 function fullDate(unix: number) {
   if (!unix) return "—";
   return new Date(unix * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" });
+}
+
+/** 「12月13日 周日 08:00」，不是今年时带年份 */
+function dateTime(unix: number) {
+  const d = new Date(unix * 1000);
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
+  const week = "日一二三四五六"[d.getDay()];
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日 周${week} ${hm}`;
 }
 
 function shortDate(unix: number) {
